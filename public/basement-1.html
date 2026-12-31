@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BASEMENT -1 (~800 m²) — Exact CAD Walkthrough</title>
+  <style>
+    html, body { margin: 0; padding: 0; width: 100vw; height: 100vh; overflow: hidden; background: #1d2127; }
+    canvas { display: block; width: 100vw; height: 100vh; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <script type="module">
+    import * as THREE from 'three';
+    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+    // Exact CAD dimensions from BASEMENT -1 (~788-800 m²: 484 m² tower + 302 m² south extension)
+    const W = 19.24, D = 40.96, H = 2.9, WALL_T = 0.25, EXT_Z = 25.15;
+    const EYE_HEIGHT = 1.65, PLAYER_RADIUS = 0.24, WALK_SPEED = 2.9, FAST_SPEED = 4.6;
+
+    const colliders = [];
+    const addCollider = (cx, cz, w, d) => colliders.push({ minX: cx - w / 2, maxX: cx + w / 2, minZ: cz - d / 2, maxZ: cz + d / 2 });
+
+    function resolveCollisions(pos, radius) {
+      for (let pass = 0; pass < 2; pass++) {
+        for (const c of colliders) {
+          const cx = Math.max(c.minX, Math.min(pos.x, c.maxX));
+          const cz = Math.max(c.minZ, Math.min(pos.z, c.maxZ));
+          const dx = pos.x - cx, dz = pos.z - cz;
+          const d2 = dx * dx + dz * dz;
+          if (d2 < radius * radius) {
+            if (d2 > 1e-6) {
+              const dist = Math.sqrt(d2), ov = radius - dist;
+              pos.x += (dx / dist) * ov; pos.z += (dz / dist) * ov;
+            } else {
+              const dl = Math.abs(pos.x - c.minX), dr = Math.abs(c.maxX - pos.x);
+              const dt = Math.abs(pos.z - c.minZ), db = Math.abs(c.maxZ - pos.z);
+              const m = Math.min(dl, dr, dt, db);
+              if (m === dl) pos.x = c.minX - radius;
+              else if (m === dr) pos.x = c.maxX + radius;
+              else if (m === dt) pos.z = c.minZ - radius;
+              else pos.z = c.maxZ + radius;
+            }
+          }
+        }
+      }
+    }
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    document.body.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x23272e);
+    scene.fog = new THREE.Fog(0x23272e, 26, 72);
+
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environmentIntensity = 0.85;
+    pmrem.dispose();
+
+    scene.add(new THREE.HemisphereLight(0xedf4ff, 0x889098, 1.6));
+    const d1 = new THREE.DirectionalLight(0xf6f9ff, 1.0); d1.position.set(17, 16, -6); scene.add(d1);
+    const d2 = new THREE.DirectionalLight(0xdfe8f5, 0.85); d2.position.set(3, 12, 34); scene.add(d2);
+
+    // Procedural materials
+    function makeHeavyStone(dark = false) {
+      const size = 512, c = document.createElement('canvas'); c.width = c.height = size;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = dark ? '#34373c' : '#8b8479'; ctx.fillRect(0, 0, size, size);
+      const rows = 8, rh = size / rows;
+      for (let r = 0; r < rows; r++) {
+        const cols = 4, cw = size / cols, off = r % 2 === 0 ? 0 : cw / 2;
+        for (let col = -1; col <= cols; col++) {
+          const bx = col * cw + off, by = r * rh, t = ((r * 13 + col * 7) & 3) * 6;
+          const b = dark ? 48 + t : 134 + t;
+          ctx.fillStyle = dark ? `rgb(${b},${b+2},${b+5})` : `rgb(${b+8},${b+2},${b-8})`;
+          ctx.fillRect(bx + 3, by + 3, cw - 6, rh - 6);
+        }
+      }
+      const m = new THREE.CanvasTexture(c);
+      m.wrapS = m.wrapT = THREE.RepeatWrapping; m.repeat.set(2, 1.5); m.colorSpace = THREE.SRGBColorSpace;
+      return new THREE.MeshStandardMaterial({ map: m, roughness: dark ? 0.42 : 0.62, metalness: dark ? 0.14 : 0.06 });
+    }
+
+    function makeFloor(hatched) {
+      const size = 512, c = document.createElement('canvas'); c.width = c.height = size;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = hatched ? '#62686f' : '#7a8086'; ctx.fillRect(0, 0, size, size);
+      if (hatched) {
+        ctx.strokeStyle = 'rgba(38,42,48,0.22)'; ctx.lineWidth = 2;
+        for (let i = -size; i < size * 2; i += 28) { ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i - size, size); ctx.stroke(); }
+      }
+      ctx.strokeStyle = 'rgba(36,40,44,0.36)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(0, 256); ctx.lineTo(512, 256); ctx.moveTo(256, 0); ctx.lineTo(256, 512); ctx.stroke();
+      const m = new THREE.CanvasTexture(c);
+      m.wrapS = m.wrapT = THREE.RepeatWrapping; m.repeat.set(4, hatched ? 4 : 5); m.colorSpace = THREE.SRGBColorSpace;
+      return new THREE.MeshStandardMaterial({ map: m, roughness: hatched ? 0.78 : 0.62 });
+    }
+
+    function makeChevron() {
+      const c = document.createElement('canvas'); c.width = 256; c.height = 512;
+      const ctx = c.getContext('2d'); ctx.fillStyle = '#555b62'; ctx.fillRect(0, 0, 256, 512);
+      ctx.strokeStyle = '#d4aa2a'; ctx.lineWidth = 6;
+      for (let y = -64; y < 576; y += 36) { ctx.beginPath(); ctx.moveTo(0, y + 48); ctx.lineTo(128, y); ctx.lineTo(256, y + 48); ctx.stroke(); }
+      const m = new THREE.CanvasTexture(c); m.wrapS = m.wrapT = THREE.RepeatWrapping; m.repeat.set(1, 2); m.colorSpace = THREE.SRGBColorSpace;
+      return new THREE.MeshStandardMaterial({ map: m, roughness: 0.85 });
+    }
+
+    function makeHazard() {
+      const c = document.createElement('canvas'); c.width = c.height = 256;
+      const ctx = c.getContext('2d'); ctx.fillStyle = '#f0be28'; ctx.fillRect(0, 0, 256, 256);
+      ctx.fillStyle = '#181a1e';
+      for (let i = -256; i < 512; i += 64) { ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i + 32, 0); ctx.lineTo(i - 224, 256); ctx.lineTo(i - 256, 256); ctx.closePath(); ctx.fill(); }
+      const m = new THREE.CanvasTexture(c); m.wrapS = m.wrapT = THREE.RepeatWrapping; m.repeat.set(1, 2); m.colorSpace = THREE.SRGBColorSpace;
+      return new THREE.MeshStandardMaterial({ map: m, roughness: 0.55, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    }
+
+    function makeText(t, s, bg, fg, sfg = '#f0be28', w = 256, h = 96, poly = false) {
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      const ctx = c.getContext('2d'); ctx.fillStyle = bg; ctx.fillRect(0, 0, w, h);
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      if (s) {
+        ctx.fillStyle = fg; ctx.font = `bold ${Math.round(h * 0.36)}px system-ui,sans-serif`; ctx.fillText(t, w / 2, h * 0.36);
+        ctx.fillStyle = sfg; ctx.font = `bold ${Math.round(h * 0.22)}px system-ui,sans-serif`; ctx.fillText(s, w / 2, h * 0.72);
+      } else {
+        ctx.fillStyle = fg; ctx.font = `bold ${Math.round(h * 0.54)}px monospace`; ctx.fillText(t, w / 2, h / 2);
+      }
+      const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+      return new THREE.MeshBasicMaterial({ map: tex, polygonOffset: poly, polygonOffsetFactor: poly ? -3 : 0, polygonOffsetUnits: poly ? -3 : 0 });
+    }
+
+    const stone = makeHeavyStone(false), stoneDark = makeHeavyStone(true), hazard = makeHazard();
+    const wall = new THREE.MeshStandardMaterial({ color: 0xd8dce0, roughness: 0.88 });
+    const yellow = new THREE.MeshStandardMaterial({ color: 0xf0be28, roughness: 0.56, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    const white = new THREE.MeshStandardMaterial({ color: 0xf0f2f4, roughness: 0.62, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    const steel = new THREE.MeshStandardMaterial({ color: 0xd0d6dc, roughness: 0.28, metalness: 0.88 });
+    const chrome = new THREE.MeshStandardMaterial({ color: 0xe6ebf0, roughness: 0.14, metalness: 0.96 });
+    const walnut = new THREE.MeshStandardMaterial({ color: 0x6b4c35, roughness: 0.48 });
+    const mirror = new THREE.MeshStandardMaterial({ color: 0xe6edf2, roughness: 0.04, metalness: 0.98 });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x26292e, roughness: 0.35, metalness: 0.82 });
+    const doorMat = new THREE.MeshStandardMaterial({ color: 0x4e606e, roughness: 0.42, metalness: 0.52 });
+    const red = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.32, metalness: 0.45 });
+    const galv = new THREE.MeshStandardMaterial({ color: 0x9aa3ad, roughness: 0.42, metalness: 0.78 });
+    const colY = new THREE.MeshStandardMaterial({ color: 0xf0be28, roughness: 0.72 });
+    const stairSt = new THREE.MeshStandardMaterial({ color: 0xb8b2a7, roughness: 0.45 });
+    const ledCool = new THREE.MeshStandardMaterial({ color: 0xf4f8ff, emissive: 0xe3eeff, emissiveIntensity: 1.4 });
+    const ledWarm = new THREE.MeshStandardMaterial({ color: 0xfff5e0, emissive: 0xffdfad, emissiveIntensity: 1.5 });
+    const tire = new THREE.MeshStandardMaterial({ color: 0x1c1e21, roughness: 0.88 });
+    const tinted = new THREE.MeshStandardMaterial({ color: 0x101317, roughness: 0.08, metalness: 0.45 });
+    const cars = [0xebeff2, 0xaab2ba, 0x2c323a, 0x2a4262, 0x5d7267].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.25, metalness: 0.45 }));
+
+    const addBox = (w, h, d, x, y, z, mat) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); scene.add(m); return m; };
+
+    // 1. Two-zone ~800 m² floor, ceiling & retaining walls
+    addBox(W, 0.22, EXT_Z, W / 2, -0.11, EXT_Z / 2, makeFloor(false));
+    addBox(W, 0.22, D - EXT_Z, W / 2, -0.11, EXT_Z + (D - EXT_Z) / 2, makeFloor(true));
+    addBox(W - 0.5, 0.018, 0.14, W / 2, 0.009, EXT_Z, yellow);
+    addBox(14.91, 0.24, D, 14.91 / 2, H + 0.12, D / 2, wall);
+    addBox(W - 14.91, 0.24, D - 8.5, 14.91 + (W - 14.91) / 2, H + 0.12, 8.5 + (D - 8.5) / 2, wall);
+    addBox(14.91, H, WALL_T, 14.91 / 2, H / 2, WALL_T / 2, wall); addCollider(14.91 / 2, WALL_T / 2, 14.91, WALL_T);
+    addBox(W, H, WALL_T, W / 2, H / 2, D - WALL_T / 2, wall); addCollider(W / 2, D - WALL_T / 2, W, WALL_T);
+    addBox(WALL_T, H, D, WALL_T / 2, H / 2, D / 2, wall); addCollider(WALL_T / 2, D / 2, WALL_T, D);
+    addBox(WALL_T, H, D, W - WALL_T / 2, H / 2, D / 2, wall); addCollider(W - WALL_T / 2, D / 2, WALL_T, D);
+
+    const cap = new THREE.Mesh(new THREE.PlaneGeometry(3.8, 0.83), makeText('PARKING = 24', 'BASEMENT -1  ·  ~800 m²', '#7a8086', '#f0f2f4', '#f0be28', 512, 112, true));
+    cap.rotation.x = -Math.PI / 2; cap.position.set(11.55, 0.015, 14.55); scene.add(cap);
+
+    // 2. Heavy stone Elevator & Staircase core
+    addBox(3.4, 0.032, 9.6, 9.62, 0.016, 8.15, stoneDark);
+    addBox(2.68, H, 0.28, 9.62, H / 2, 10.02, stone); addCollider(9.62, 10.02, 2.68, 0.28);
+    addBox(2.68, H, 0.28, 9.62, H / 2, 12.48, stone); addCollider(9.62, 12.48, 2.68, 0.28);
+    for (const [x, isE] of [[8.36, false], [10.88, true]]) {
+      const dir = isE ? 1 : -1;
+      addBox(0.32, H, 0.56, x, H / 2, 10.35, stone); addCollider(x, 10.35, 0.32, 0.56);
+      addBox(0.32, H, 0.56, x, H / 2, 12.15, stone); addCollider(x, 12.15, 0.32, 0.56);
+      addBox(0.36, H - 2.26, 1.48, x, 2.26 + (H - 2.26) / 2, 11.25, stone);
+      addBox(0.08, 2.34, 0.14, x + dir * 0.17, 1.17, 10.6, stoneDark);
+      addBox(0.08, 2.34, 0.14, x + dir * 0.17, 1.17, 11.9, stoneDark);
+      addBox(0.09, 0.14, 1.48, x + dir * 0.17, 2.32, 11.25, stoneDark);
+    }
+    addBox(2.22, 2.66, 0.06, 9.62, 1.33, 10.22, steel);
+    addBox(2.22, 2.66, 0.06, 9.62, 1.33, 12.28, steel);
+    addBox(1.32, 1.24, 0.02, 9.62, 1.64, 10.28, mirror);
+    addBox(1.32, 1.24, 0.02, 9.62, 1.64, 12.22, mirror);
+    addBox(2.14, 0.72, 0.04, 9.62, 0.56, 10.27, walnut);
+    addBox(2.14, 0.72, 0.04, 9.62, 0.56, 12.23, walnut);
+    addBox(1.42, 0.03, 1.12, 9.62, 2.65, 11.25, ledCool);
+
+    // Staircase bay
+    addBox(2.68, H, 0.28, 9.62, H / 2, 3.55, stone); addCollider(9.62, 3.55, 2.68, 0.28);
+    addBox(0.28, H, 5.05, 8.32, H / 2, 6.05, stone); addCollider(8.32, 6.05, 0.28, 5.05);
+    addBox(0.28, H, 5.05, 10.92, H / 2, 6.05, stone); addCollider(10.92, 6.05, 0.28, 5.05);
+    addBox(0.64, H, 0.26, 8.64, H / 2, 8.55, stone); addCollider(8.64, 8.55, 0.64, 0.26);
+    addBox(0.64, H, 0.26, 10.6, H / 2, 8.55, stone); addCollider(10.6, 8.55, 0.64, 0.26);
+    addBox(1.42, H - 2.26, 0.28, 9.62, 2.26 + (H - 2.26) / 2, 8.55, stone);
+    for (let i = 0; i < 12; i++) {
+      addBox(1.12, 0.19, 0.3, 9.04, 0.11 + i * 0.185, 7.45 - i * 0.28, stairSt);
+      addBox(1.12, 0.018, 0.04, 9.04, 0.208 + i * 0.185, 7.58 - i * 0.28, yellow);
+    }
+    addCollider(9.62, 7.55, 2.4, 0.3);
+
+    // 3. NE Chevron Ramp (`SL=15%`)
+    const rLen = Math.hypot(8.2, 2.45), rAng = Math.atan2(2.45, 8.2);
+    const ramp = new THREE.Mesh(new THREE.BoxGeometry(3.7, 0.22, rLen), makeChevron());
+    ramp.position.set(16.95, 1.145, 4.35); ramp.rotation.x = rAng; scene.add(ramp);
+    addBox(0.24, H + 0.5, 8.2, 14.95, (H + 0.5) / 2, 4.35, wall); addCollider(14.95, 4.35, 0.24, 8.2);
+    addBox(3.9, 2.8, 0.08, 16.95, 3.6, 0.22, new THREE.MeshBasicMaterial({ color: 0xeaf4ff }));
+    addCollider(16.95, 5.4, 3.7, 0.35);
+
+    // 4. SW 12 Storage Units (`انباری‌ها`, 2 rows × 6)
+    const stZ0 = 25.45, stLen = 15.1, unitD = stLen / 6;
+    addBox(0.22, H, stLen, 4.25, H / 2, (stZ0 + 40.55) / 2, stone); addCollider(4.25, (stZ0 + 40.55) / 2, 0.22, stLen);
+    for (const isW of [true, false]) {
+      const fx = isW ? 1.6 : 2.9, rcx = isW ? 0.92 : 3.58;
+      for (let i = 0; i < 6; i++) {
+        const zMid = stZ0 + i * unitD + unitD / 2;
+        if (i > 0) addBox(1.36, H, 0.1, rcx, H / 2, stZ0 + i * unitD, wall);
+        addBox(0.05, 2.08, 0.84, fx, 1.04, zMid, doorMat);
+        addCollider(rcx, zMid, 1.32, unitD - 0.04);
+        const pl = new THREE.Mesh(new THREE.PlaneGeometry(0.54, 0.19), makeText(`انباری ${isW ? i + 1 : i + 7}`, `S-${String(isW ? i + 1 : i + 7).padStart(2, '0')}`, '#181c22', '#fff'));
+        pl.position.set(fx + (isW ? 0.075 : -0.075), 2.34, zMid); pl.rotation.y = isW ? Math.PI / 2 : -Math.PI / 2; scene.add(pl);
+      }
+    }
+    for (const lz of [27.5, 32.5, 37.5]) addBox(0.1, 0.03, 1.7, 2.25, H - 0.08, lz, ledWarm);
+
+    // 5. Yellow CAD Columns
+    for (const [cx, cz, int] of [
+      [0.32, 0.38, false], [8.32, 0.38, true], [14.35, 0.38, false], [18.92, 0.38, false],
+      [0.32, 4.06, false], [8.32, 4.06, true], [10.92, 4.06, true], [18.92, 4.06, false],
+      [0.32, 12.36, false], [8.32, 12.36, true], [10.92, 12.36, true], [18.92, 12.36, false],
+      [0.32, 17.1, false], [8.32, 17.1, true], [18.92, 17.1, false],
+      [0.32, 24.95, false], [4.25, 25.15, true], [8.85, 25.15, true], [14.15, 25.15, true], [18.92, 25.15, false],
+      [0.32, 33.0, false], [4.25, 33.0, true], [8.85, 33.0, true], [14.15, 33.0, true], [18.92, 33.0, false],
+      [0.32, 40.55, false], [4.25, 40.55, false], [8.85, 40.55, false], [14.15, 40.55, false], [18.92, 40.55, false],
+    ]) {
+      addBox(0.45, H, 0.45, cx, H / 2, cz, colY);
+      if (int) addBox(0.466, 1.15, 0.466, cx, 0.66, cz, hazard);
+      addCollider(cx, cz, 0.45, 0.45);
+    }
+
+    // 6. Exact 24 parking stalls (`P01–P24`)
+    const stalls = [
+      ['P01', 1.75, 9.35, 0, 0], ['P02', 4.15, 9.35, 0], ['P03', 6.55, 9.35, 0, 2],
+      ['P04', 13.05, 5.75, 0, 1],
+      ['P05', 2.05, 20.95, 0, 3],
+      ['P06', 6.62, 18.6, Math.PI / 2, 4], ['P07', 6.62, 21.0, Math.PI / 2], ['P08', 6.62, 23.4, Math.PI / 2, 0],
+      ['P09', 16.55, 15.65, -Math.PI / 2],
+      ['P10', 16.55, 18.6, -Math.PI / 2, 2], ['P11', 16.55, 21.0, -Math.PI / 2], ['P12', 16.55, 23.4, -Math.PI / 2, 1],
+      ['P13', 6.62, 26.9, Math.PI / 2], ['P14', 6.62, 29.2, Math.PI / 2, 3], ['P15', 6.62, 31.5, Math.PI / 2],
+      ['P16', 16.55, 26.9, -Math.PI / 2, 0], ['P17', 16.55, 29.2, -Math.PI / 2], ['P18', 16.55, 31.5, -Math.PI / 2, 4],
+      ['P19', 6.62, 34.45, Math.PI / 2, 1], ['P20', 6.62, 36.8, Math.PI / 2], ['P21', 6.62, 39.15, Math.PI / 2],
+      ['P22', 16.55, 34.45, -Math.PI / 2], ['P23', 16.55, 36.8, -Math.PI / 2, 2], ['P24', 16.55, 39.15, -Math.PI / 2, 3],
+    ];
+    for (const [id, x, z, r, c] of stalls) {
+      const sg = new THREE.Group(); sg.position.set(x, 0, z); sg.rotation.y = r;
+      const w = 2.22, l = 4.6;
+      const l1 = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.014, l), white); l1.position.set(-w / 2, 0.008, 0); sg.add(l1);
+      const l2 = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.014, l), white); l2.position.set(w / 2, 0.008, 0); sg.add(l2);
+      const lb = new THREE.Mesh(new THREE.BoxGeometry(w + 0.09, 0.014, 0.09), white); lb.position.set(0, 0.008, -l / 2); sg.add(lb);
+      const sb = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.095, 0.14), yellow); sb.position.set(0, 0.048, -l / 2 + 0.78); sg.add(sb);
+      const np = new THREE.Mesh(new THREE.PlaneGeometry(0.88, 0.52), makeText(id, '', z > EXT_Z ? '#62686f' : '#7a8086', '#f0f2f4', '#f0be28', 160, 96, true));
+      np.rotation.x = -Math.PI / 2; np.position.set(0, 0.015, l / 2 - 0.58); sg.add(np);
+      scene.add(sg);
+      if (c !== undefined) {
+        const cg = new THREE.Group(); cg.position.set(x, 0, z); cg.rotation.y = r;
+        const b = new THREE.Mesh(new THREE.BoxGeometry(1.76, 0.54, 4.1), cars[c]); b.position.y = 0.55; cg.add(b);
+        const cb = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.46, 2.1), cars[c]); cb.position.set(0, 1.03, -0.16); cg.add(cb);
+        const wb = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.32, 1.92), tinted); wb.position.set(0, 1.0, -0.16); cg.add(wb);
+        const wg = new THREE.CylinderGeometry(0.31, 0.31, 0.22, 12); wg.rotateZ(Math.PI / 2);
+        for (const [wx, wz] of [[-0.84, 1.24], [0.84, 1.24], [-0.84, -1.24], [0.84, -1.24]]) {
+          const t = new THREE.Mesh(wg, tire); t.position.set(wx, 0.31, wz); cg.add(t);
+        }
+        scene.add(cg);
+        const ew = Math.abs(Math.sin(r)) > 0.7;
+        addCollider(x, z, ew ? 4.18 : 1.84, ew ? 1.84 : 4.18);
+      }
+    }
+
+    addBox(0.58, 0.28, 30.0, 12.85, H - 0.22, 25.0, galv);
+    addBox(0.32, 0.08, 30.0, 9.55, H - 0.16, 25.0, galv);
+    for (const lz of [15.0, 20.0, 26.8, 31.8, 36.8]) addBox(0.11, 0.03, 2.1, 11.55, H - 0.09, lz, ledCool);
+
+    const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.14, 120);
+    const playerPos = new THREE.Vector3(12.2, EYE_HEIGHT, 11.25);
+    let yaw = Math.PI / 2, pitch = -0.02, bobTime = 0;
+    const euler = new THREE.Euler(0, 0, 0, 'YXZ'), fwd = new THREE.Vector3(), right = new THREE.Vector3(), md = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+    const keys = {};
+    window.addEventListener('keydown', (e) => { keys[e.code] = true; });
+    window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+    document.addEventListener('mousemove', (e) => {
+      if (document.pointerLockElement !== renderer.domElement) return;
+      yaw -= (e.movementX || 0) * 0.0022;
+      pitch = Math.max(-Math.PI * 0.46, Math.min(Math.PI * 0.46, pitch - (e.movementY || 0) * 0.0022));
+    });
+    renderer.domElement.addEventListener('click', () => { if (document.pointerLockElement !== renderer.domElement) renderer.domElement.requestPointerLock?.(); });
+    window.addEventListener('resize', () => { camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight); });
+
+    let last = performance.now();
+    (function loop() {
+      requestAnimationFrame(loop);
+      const now = performance.now(), dt = Math.min((now - last) / 1000, 0.08); last = now;
+      euler.set(pitch, yaw, 0, 'YXZ'); camera.quaternion.setFromEuler(euler);
+      let f = 0, s = 0;
+      if (keys['KeyW'] || keys['ArrowUp']) f += 1;
+      if (keys['KeyS'] || keys['ArrowDown']) f -= 1;
+      if (keys['KeyD'] || keys['ArrowRight']) s += 1;
+      if (keys['KeyA'] || keys['ArrowLeft']) s -= 1;
+      if (f || s) {
+        fwd.set(-Math.sin(yaw), 0, -Math.cos(yaw)); right.crossVectors(fwd, up).normalize();
+        md.set(0, 0, 0).addScaledVector(fwd, f).addScaledVector(right, s).normalize();
+        const spd = (keys['ShiftLeft'] || keys['ShiftRight']) ? FAST_SPEED : WALK_SPEED;
+        playerPos.x += md.x * spd * dt; playerPos.z += md.z * spd * dt;
+        resolveCollisions(playerPos, PLAYER_RADIUS);
+        playerPos.x = Math.max(0.49, Math.min(W - 0.49, playerPos.x));
+        playerPos.z = Math.max(0.49, Math.min(D - 0.49, playerPos.z));
+        bobTime += dt * (spd > WALK_SPEED ? 11.5 : 8.5);
+      }
+      camera.position.set(playerPos.x, EYE_HEIGHT + ((f || s) ? Math.sin(bobTime) * 0.025 : 0), playerPos.z);
+      renderer.render(scene, camera);
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+{
+  "name": "Typical Floor 3D Walkthrough",
+  "description": "Interactive first-person 3D architectural walkthrough of a 4-unit residential typical floor.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
